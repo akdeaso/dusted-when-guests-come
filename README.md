@@ -50,9 +50,13 @@ cat /tmp/houseplant-givenup-out/entry.txt
 toward the window, stopped in March) and `CONTRAST` (lamp and greetings
 for the new fern, dusting-for-guests for this plant), joins them in
 `render()`, and validates the combined string before writing: length
-within the 1-160 character gate, a single line, no tabs, plain ASCII,
-no leading or trailing whitespace, no double spaces, a named month
-dating the surrender, the named owner addressed first, and a closing
-full stop. The file is written atomically via a temporary file in the
-same directory followed by a rename, so a reader never sees a
-half-written entry.
+within the 1-160 character gate, a single line (including Unicode line
+separators), non-whitespace content, strict UTF-8 encodability, no
+tabs or control characters, plain ASCII, no leading or trailing
+whitespace, no double spaces, a named month dating the surrender, the
+named owner addressed first, and a closing full stop. Any violation
+fails hard with a non-zero exit instead of writing a bad entry. The
+file is written atomically via a temporary file in the same directory
+followed by a rename, so a reader never sees a half-written entry, and
+is then read back and checked byte-for-byte against the validated line
+plus exactly one trailing newline.

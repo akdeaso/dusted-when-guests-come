@@ -6,9 +6,12 @@ confession: it stopped leaning toward the window, in a named month. The
 contrast that accuses the owner is still running -- the new fern gets the
 lamp and the good mornings, while this plant gets dusted only when guests
 come. The program validates the line against the competition gate
-(1-160 characters, one line, plain ASCII, no tabs) and against the two
-structural rules the line is built on -- a dated surrender and a named
-owner -- before writing it atomically to the output directory.
+(1-160 characters, one line, non-whitespace, UTF-8 encodable, plain
+ASCII, no tabs or control characters) and against the two structural
+rules the line is built on -- a dated surrender and a named owner --
+before writing it atomically, then reads the file back and fails hard
+if the bytes on disk are not exactly the validated line plus one
+trailing newline.
 """
 
 import os
@@ -32,7 +35,10 @@ CONTRAST = (
     "I get dusted when guests come."
 )
 
-ENTRY = SURRENDER + " " + CONTRAST
+MONTHS = (
+    "January", "February", "March", "April", "May", "June", "July",
+    "August", "September", "October", "November", "December",
+)
 
 
 def validate(text):
@@ -48,14 +54,25 @@ def validate(text):
             % (len(text), MIN_CHARS, MAX_CHARS)
         )
 
+    if not text.strip():
+        problems.append("entry must contain non-whitespace characters")
+
     if text != text.strip():
         problems.append("entry must not have leading or trailing whitespace")
 
-    if "\n" in text or "\r" in text:
+    if "\n" in text or "\r" in text or "\u2028" in text or "\u2029" in text:
         problems.append("entry must be a single line")
 
     if "\t" in text:
         problems.append("entry must not contain tab characters")
+
+    if any(ord(char) < 0x20 or ord(char) == 0x7F for char in text):
+        problems.append("entry must not contain control characters")
+
+    try:
+        text.encode("utf-8", errors="strict")
+    except UnicodeEncodeError:
+        problems.append("entry must be encodable as UTF-8")
 
     if not text.isascii():
         problems.append("entry must contain only ASCII characters")
@@ -67,11 +84,7 @@ def validate(text):
     # giving up reads as something that already happened), and the owner
     # must stay named (the accusation has an address). A future edit
     # cannot quietly soften either.
-    months = (
-        "January", "February", "March", "April", "May", "June", "July",
-        "August", "September", "October", "November", "December",
-    )
-    if not any(month in text for month in months):
+    if not any(month in text for month in MONTHS):
         problems.append("entry must date the surrender (a named month)")
 
     if not text.startswith("Marcus,"):
@@ -131,15 +144,40 @@ def write_atomically(directory, filename, content):
     return target
 
 
+def verify_written(path, line):
+    """Read the output back; raise unless it is exactly line + newline.
+
+    Decoding is strict UTF-8 and the comparison is on the full content,
+    so a truncated write, a second line, or a missing/extra trailing
+    newline all fail loudly instead of passing as a valid entry.
+    """
+    with open(path, "rb") as handle:
+        raw = handle.read()
+    try:
+        content = raw.decode("utf-8", errors="strict")
+    except UnicodeDecodeError as error:
+        raise ValueError("written entry is not valid UTF-8: %s" % error)
+    if content != line + "\n":
+        raise ValueError(
+            "written entry does not match validated line "
+            "(%d bytes on disk, expected %d)"
+            % (len(raw), len((line + "\n").encode("utf-8")))
+        )
+
+
 def main():
     try:
         line = render()
+        output_dir = resolve_output_dir()
+        target = write_atomically(output_dir, OUTPUT_FILENAME, line + "\n")
+        verify_written(target, line)
     except ValueError as error:
         print("invalid entry: " + str(error), file=sys.stderr)
         return 1
+    except OSError as error:
+        print("could not write entry: " + str(error), file=sys.stderr)
+        return 1
 
-    output_dir = resolve_output_dir()
-    target = write_atomically(output_dir, OUTPUT_FILENAME, line + "\n")
     print("wrote %d characters to %s" % (len(line), target))
     return 0
 
